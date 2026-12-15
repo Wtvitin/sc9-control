@@ -17,7 +17,7 @@ const COOKIE_NAME = "sc9_auth";
 const PUBLIC_DIR = __dirname; // tudo solto na raiz do projeto agora — sem pasta "public"
 // só estes dois arquivos podem ser servidos por HTTP — evita expor server.js/storage.js
 // (que não têm segredo nenhum dentro, mas não custa não servir código-fonte à toa)
-const SERVABLE = new Set(["index.html", "bundle.js"]);
+const SERVABLE = new Set(["index.html", "bundle.js", "portal-status.js"]);
 // ---- Armazenamento AUTOSSUFICIENTE (não depende do storage.js) ----
 // Arquivos próprios, separados do snapshot do SC9, pra atualizar o SC9 todo dia
 // nunca apagar nada disso:
@@ -30,7 +30,7 @@ const SERVABLE = new Set(["index.html", "bundle.js"]);
 const SB_URL = process.env.SUPABASE_URL;
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY;
 const SB_BUCKET = process.env.SUPABASE_BUCKET || "sc9-data";
-const LOCAL_DIR = path.join(__dirname, "data");
+const LOCAL_DIR = process.env.SC9_LOCAL_DATA_DIR || path.join(__dirname, "data");
 const CONTROLE_OBJ = "controle-0201.json";
 const USUARIOS_OBJ = "usuarios-controle.json";
 const SALDO_OBJ = "saldo-lotes.json";
@@ -39,6 +39,9 @@ const CONTROLE_SD3_OBJ = "controle-sd3.json"; // { coberturaAte, desde, semRegis
 const usingSupabase = Boolean(SB_URL && SB_KEY);
 const saveSnapshot = (d) => objSave("latest.json", d); // mesmo arquivo/bucket de antes (era do storage.js)
 const loadSnapshot = () => objLoad("latest.json");
+const portalIntegration = require('./portal-integration').createIntegration({
+  load: objLoad, save: objSave, token: process.env.PORTAL_INGEST_TOKEN || '',
+});
 async function loadSnapshotComEntregas() {
   const snapshot = await loadSnapshot();
   if (!snapshot) return null;
@@ -126,7 +129,12 @@ async function objSave(name, obj) {
     return;
   }
   fs.mkdirSync(LOCAL_DIR, { recursive: true });
-  fs.writeFileSync(path.join(LOCAL_DIR, name), JSON.stringify(obj), "utf8");
+  const finalPath = path.join(LOCAL_DIR, name);
+  const temporaryPath = finalPath + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
+  try {
+    fs.writeFileSync(temporaryPath, JSON.stringify(obj), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(temporaryPath, finalPath);
+  } finally { if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath); }
 }
 const loadControle = () => objLoad(CONTROLE_OBJ);
 const saveControle = (o) => objSave(CONTROLE_OBJ, o);
@@ -554,6 +562,10 @@ const ETAPA_LABEL = {
 };
 
 function classificarEtapa(o, bipadoEm) {
+  if (o.portal) {
+    if (o.portalEtapa === 'aguardando_expedicao' && bipadoEm) return 'aguardando_faturamento';
+    return o.portalEtapa;
+  }
   // a Entrega (ou NF confirmada, nas filiais) é a confirmação DEFINITIVA de
   // que saiu — vale mesmo sem ter passado pelo bipe do app (pedido antigo, de
   // antes dessa função existir, ou bipado por outra pessoa/sistema).
@@ -573,7 +585,7 @@ function classificarEtapa(o, bipadoEm) {
 function montarDashboardLive(p, bipadosHoje) {
   const agora = Date.now();
   const hojeStr = diaSP();
-  const porTransp = {}, porHora = {}, porHoraPecas = {}, porHoraLiberados = {}, porHoraExpedidos = {};
+  const porTransp = Object.create(null), porHora = {}, porHoraPecas = {}, porHoraLiberados = {}, porHoraExpedidos = {};
   const porTurno = { manha: { pedidos: 0, pecas: 0 }, tarde: { pedidos: 0, pecas: 0 }, noite: { pedidos: 0, pecas: 0 } };
   const porEtapa = {}; for (const e of ETAPA_ORDEM) porEtapa[e] = 0;
   // ATENÇÃO: totalPedidos é o histórico BRUTO do que veio no SC9 (pode incluir
@@ -599,7 +611,7 @@ function montarDashboardLive(p, bipadosHoje) {
   const novoTransp = () => ({ total: 0, liberadosHoje: 0, aSeparar: 0, emSeparacaoOuConferencia: 0, aguardandoFaturamento: 0, aguardandoColeta: 0, expedidoHoje: 0, atrasados: 0, pecasPendentes: 0, pecasExpedidas: 0, etapas: {} });
   for (const o of ordersCambuci) {
     totalPedidos++;
-    const bipe = bipadosHoje ? bipadosHoje.get(o.pedido) : null;
+    const bipe = o.portalExpedidoEm || (bipadosHoje ? bipadosHoje.get(o.pedido) : null);
     const etapa = classificarEtapa(o, bipe);
     const cod = sc5.get(String(o.pedido));
     const tr = cod ? (TRANSP_NOMES[cod] || `Código ${cod}`) : (o.transportadora || "Sem transportadora definida");
@@ -610,8 +622,8 @@ function montarDashboardLive(p, bipadosHoje) {
     if (naoExpedido) { emProcesso++; if (!ehDeHoje) pendenciasAntigas++; }
     if (ehDeHoje) liberadosHoje++;
     porEtapa[etapa]++;
-    if (o.dtLiberacaoHora) { const hl = new Date(o.dtLiberacaoHora); if (diaSP(hl) === hojeStr) porHoraLiberados[hl.getHours()] = (porHoraLiberados[hl.getHours()] || 0) + 1; }
-    if (etapa === "expedido" && bipe) { const he = new Date(bipe); if (diaSP(he) === hojeStr) { porHoraExpedidos[he.getHours()] = (porHoraExpedidos[he.getHours()] || 0) + 1; concluidosHoje++; } }
+    if (o.dtLiberacaoHora) { const hl = new Date(o.dtLiberacaoHora); if (diaSP(hl) === hojeStr) porHoraLiberados[horaSP(hl)] = (porHoraLiberados[horaSP(hl)] || 0) + 1; }
+    if (etapa === "expedido" && bipe) { const he = new Date(bipe); if (diaSP(he) === hojeStr) { porHoraExpedidos[horaSP(he)] = (porHoraExpedidos[horaSP(he)] || 0) + 1; concluidosHoje++; } }
     if (etapa === "a_separar" && o.dtLiberacaoHora) {
       const ms = agora - new Date(o.dtLiberacaoHora).getTime();
       paradosSeparar.push(ms);
@@ -636,7 +648,7 @@ function montarDashboardLive(p, bipadosHoje) {
       paradosFaturamento.push(ms);
       if (ms > SLA_FATURAR_H * 3600000) slaFatEstourado.push({ pedido: o.pedido, cliente, transportadora: tr, horasParado: r1(ms), entrouExpedicaoEm: bipe, etapa });
     }
-    if (!o.nf) semNf++;
+    if (!o.nf && !o.portalNfEm) semNf++;
     else {
       const v = valoresPorNF.get(String(o.nf));
       const valor = v ? (v.fatura ?? v.mercad) : null;
@@ -671,7 +683,7 @@ function montarDashboardLive(p, bipadosHoje) {
     if (o.confEnd) {
       const h = new Date(o.confEnd);
       if (diaSP(h) === hojeStr) {
-        const hh = h.getHours(), pc = o.qt || 0;
+        const hh = horaSP(h), pc = o.qt || 0;
         porHora[hh] = (porHora[hh] || 0) + 1; porHoraPecas[hh] = (porHoraPecas[hh] || 0) + pc;
         pecasHoje += pc; pedidosHoje++;
         const t = porTurno[turnoDe(hh)]; t.pedidos++; t.pecas += pc;
@@ -711,6 +723,7 @@ function montarDashboardLive(p, bipadosHoje) {
   };
 }
 function r1(ms) { return Math.round(ms / 3600000 * 10) / 10; }
+function horaSP(date) { return Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hourCycle: 'h23' }).format(date)); }
 
 let dashboardCache = null;
 let dashboardOrdersCache = null;
@@ -727,7 +740,9 @@ async function dashboardOrdersCarregar() {
 // sem precisar subir um SC9 de novo.
 async function dashboardAoVivo() {
   if (dashboardCache && Date.now() - dashboardCache.at < 4000) return dashboardCache.data;
-  const base = await dashboardOrdersCarregar();
+  const portal = await portalIntegration.read();
+  const imported = await dashboardOrdersCarregar();
+  const base = portalIntegration.merge(imported, portal.snapshot);
   if (!base) return null;
   const bipadosHoje = new Map();
   try {
@@ -741,8 +756,19 @@ async function dashboardAoVivo() {
     }
   } catch { /* segue sem cruzar, só com o que o SC9 já mostra */ }
   const dash = montarDashboardLive(base, bipadosHoje);
+  dash.portalIntegration = portal.status;
+  if (portal.snapshot) {
+    dash.atualizadoEm = portal.snapshot.lidoEm;
+    dash.portalTempos = portal.snapshot.tempos;
+    dash.portalHistorico = portal.snapshot.historico;
+    dash.portalTransportadoras = portal.snapshot.transportadoras;
+    // Faturamento e produtos continuam pertencendo à base importada completa.
+    const financial = imported ? montarDashboardLive(imported, bipadosHoje) : null;
+    dash.valorFaturadoHoje = financial?.valorFaturadoHoje ?? null;
+    dash.valorFaturadoTotal = financial?.valorFaturadoTotal ?? null;
+  }
   try {
-    const dias = await dashboardHistAtualizar(dash);
+    const dias = portal.snapshot && portal.status.stale ? await dashboardHistCarregar() : await dashboardHistAtualizar(dash);
     dash.historico = dias;
     dash.ontem = dias[diaAnterior(diaSP(), 1)] || null;
     // mesma coisa, mas em lista ordenada por data — pronta pra virar gráfico
@@ -1079,10 +1105,32 @@ setInterval(() => { // limpeza periódica, senão o mapa cresce pra sempre
 
 async function handleApi(req, res, pathname) {
   const method = req.method;
-
-  if (pathname !== "/api/health" && rateLimitExcedido(ipDe(req))) {
-    return sendJson(res, 429, { error: "Muitas requisições em pouco tempo. Aguarde um instante." });
+  if (pathname !== '/api/health' && rateLimitExcedido(ipDe(req))) return sendJson(res, 429, { error: 'Muitas requisições. Aguarde um instante.' });
+  if (pathname === '/api/portal/ingest' && method === 'POST') {
+    if (!portalIntegration.authorized(req)) return sendJson(res, 401, { error: 'coletor não autorizado' });
+    if (req.headers['x-sc9-app'] !== '1') return sendJson(res, 403, { error: 'cabeçalho esperado ausente' });
+    if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json' || req.headers['content-encoding']) return sendJson(res, 415, { error: 'envie JSON sem compressão' });
+    try {
+      let size = 0; const chunks = [];
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 4 * 1024 * 1024) return sendJson(res, 413, { error: 'painel muito grande' });
+        chunks.push(chunk);
+      }
+      let body;
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+      catch { return sendJson(res, 400, { error: 'JSON inválido' }); }
+      const result = await portalIntegration.receive(body);
+      dashboardCache = null;
+      return sendJson(res, 200, result);
+    } catch (error) { console.error('Falha ao receber coleta:', error.message); return sendJson(res, 400, { error: 'Painel inválido, local incorreto ou leitura fora de ordem' }); }
   }
+  if (pathname === '/api/portal/status' && method === 'GET') {
+    if (!(await exigir(req, res, ['admin', 'operador']))) return;
+    res.setHeader('Cache-Control', 'no-store');
+    return sendJson(res, 200, (await portalIntegration.read()).status);
+  }
+
 
   if (method === "POST" && req.headers["x-sc9-app"] !== "1") {
     // reforço contra CSRF: um <form> ou <img> de outro site não consegue
@@ -2410,7 +2458,7 @@ const server = http.createServer((req, res) => {
   serveStatic(req, res, url.pathname);
 });
 
-server.listen(PORT, () => {
+if (process.env.SC9_LISTEN !== '0') server.listen(PORT, () => {
   console.log(`SC9 Control rodando na porta ${PORT} | storage: ${usingSupabase ? "Supabase" : "arquivo local"} | senha: ${APP_PASSWORD ? "ativada" : "DESATIVADA"}`);
 });
 
@@ -2418,3 +2466,4 @@ server.listen(PORT, () => {
 saidaDiasCarregar().then(async (l) => { for (const d of l) await saidaCarregar(d); }).catch(() => {});
 
 module.exports = server;
+

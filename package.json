@@ -5,12 +5,17 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "collector": "node collector.js",
+    "test": "node --test *.test.cjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13.0"
   },
   "dependencies": {
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "playwright-core": "^1.63.0",
+    "api-anything": "0.7.0"
   }
 }
+
