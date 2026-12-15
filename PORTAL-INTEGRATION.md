@@ -20,6 +20,12 @@ As credenciais de integração ficam cifradas com DPAPI do seu usuário Windows 
 
 ## Sem os scripts
 
+### Instalação offline
+
+O workflow Windows instala as dependências e testa a biblioteca original e o listener HTTP. O pacote da execução validada está em https://github.com/Wtvitin/sc9-control/actions/runs/49543664742/artifacts/16881596102 (artefatos expiram após três dias). Baixe o ZIP e execute `./configurar-coletor.ps1 -DependenciesArchive 'CAMINHO_DO_ZIP' -AutoStart`. O instalador verifica o SHA-256 do artefato, extrai as dependências e verifica os imports sem acessar o npm.
+
+Em 15/12, a execução acima passou nos 24 testes, sem testes ignorados. A correção posterior de preservação de respostas grandes também foi enviada à execução Windows. A validação com o portal autenticado continua dependendo de uma sessão local válida.
+
 No terminal do servidor, configure `PORTAL_INGEST_TOKEN` (segredo aleatório de pelo menos 32 caracteres), `APP_PASSWORD` e `SESSION_SECRET` e execute `node server.js`. Em outro terminal, configure o mesmo `PORTAL_INGEST_TOKEN`, `SC9_URL=http://127.0.0.1:3000` e execute `node collector.js`. Não coloque segredos em commits.
 
 Para usar o SC9 hospedado, publique as alterações revisadas e configure o mesmo token no ambiente do servidor e no coletor. O envio exige HTTPS para destinos externos. Este trabalho não publicou alterações no servidor hospedado.

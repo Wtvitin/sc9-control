@@ -1,11 +1,25 @@
-param([string]$Sc9Url = 'http://127.0.0.1:3000', [switch]$AutoStart)
+param([string]$Sc9Url = 'http://127.0.0.1:3000', [switch]$AutoStart, [string]$DependenciesArchive)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if (!(Get-Command node -ErrorAction SilentlyContinue)) { throw 'Instale o Node.js 22.13 ou superior.' }
 & node -e "if(require('node:process').versions.node.split('.').map(Number).slice(0,2).reduce((a,b)=>a*1000+b)<22013)process.exit(1)"
 if ($LASTEXITCODE -ne 0) { throw 'Requer Node.js 22.13 ou superior.' }
-& npm.cmd install --ignore-scripts
-if ($LASTEXITCODE -ne 0) { throw 'Não foi possível instalar as dependências. Confira a conexão com o npm.' }
+if ($DependenciesArchive) {
+  $archive = (Resolve-Path -LiteralPath $DependenciesArchive).Path
+  # Artefato produzido e testado pelo workflow Windows do próprio repositório.
+  $expected = '5dba9c96ad64c0f8dd2795a1d8abfc97481f27bd2bb86ab307343cef3d76945d'
+  if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'O pacote não corresponde ao artefato Windows validado.' }
+  $offlineDir = Join-Path $PSScriptRoot 'test-results\offline-dependencies'
+  Expand-Archive -LiteralPath $archive -DestinationPath $offlineDir -Force
+  $dependencies = Join-Path $offlineDir 'sc9-windows-dependencies.zip'
+  if (!(Test-Path -LiteralPath $dependencies)) { throw 'Arquivo de dependências não encontrado no pacote.' }
+  Expand-Archive -LiteralPath $dependencies -DestinationPath $PSScriptRoot -Force
+} else {
+  & npm.cmd install --ignore-scripts
+  if ($LASTEXITCODE -ne 0) { throw 'Não foi possível acessar o npm. Use -DependenciesArchive com o pacote validado no GitHub Actions.' }
+}
+& node -e "Promise.all([import('api-anything'),import('playwright-core')]).catch(()=>process.exit(1))"
+if ($LASTEXITCODE -ne 0) { throw 'As dependências não ficaram disponíveis.' }
 function New-Secret {
   $bytes = New-Object byte[] 32
   $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
