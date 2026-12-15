@@ -27,12 +27,22 @@ function New-Secret {
   return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
 }
 $configFile = Join-Path $PSScriptRoot '.collector-config.json'
-if (!(Test-Path -LiteralPath $configFile)) {
-  $token = New-Secret
-  $password = Read-Host 'Defina a senha do SC9 local' -AsSecureString
+$existing = if (Test-Path -LiteralPath $configFile) { Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json } else { $null }
+if (!$existing -or $existing.url -ne $Sc9Url) {
+  $destination = [Uri]$Sc9Url
+  $localServer = $destination.Host -in @('127.0.0.1', 'localhost', '::1')
+  if (!$localServer -and $destination.Scheme -ne 'https') { throw 'O SC9 remoto precisa usar HTTPS.' }
+  if ($localServer) {
+    $token = ConvertTo-SecureString (New-Secret) -AsPlainText -Force
+    $password = Read-Host 'Defina a senha do SC9 local' -AsSecureString
+  } else {
+    $token = Read-Host 'Cole a mesma PORTAL_INGEST_TOKEN configurada no Render' -AsSecureString
+    if ([Net.NetworkCredential]::new('', $token).Password.Length -lt 32) { throw 'A chave precisa ter pelo menos 32 caracteres.' }
+    $password = ConvertTo-SecureString (New-Secret) -AsPlainText -Force
+  }
   $config = @{
     url = $Sc9Url
-    token = (ConvertTo-SecureString $token -AsPlainText -Force | ConvertFrom-SecureString)
+    token = ($token | ConvertFrom-SecureString)
     password = ($password | ConvertFrom-SecureString)
     sessionSecret = (ConvertTo-SecureString (New-Secret) -AsPlainText -Force | ConvertFrom-SecureString)
   }
