@@ -53,6 +53,14 @@ test('API Anything: destinos fora do endpoint são recusados antes de consultar 
   const source = await createSource({ request, api });
   await assert.rejects(source.read(), /fora do escopo/); assert.equal(request.calls, 0);
 });
+test('resposta acima de 200 mil caracteres mantém todos os pedidos após projeção do motor', async () => {
+  const data = fixture(); data.pedidos = Array.from({length: 1200}, (_,i) => ({ ...data.pedidos[0], pedido: String(200000+i), cliente: 'Cliente teste '.repeat(12) }));
+  assert.ok(JSON.stringify(data).length > 200000);
+  const api = fakeEngine(); const call = api.call.bind(api);
+  api.call = async (...args) => { const r = await call(...args); return {...r,data:{...r.data,pedidos:r.data.pedidos.slice(0,2)},truncated:'maxChars'}; };
+  const source = await createSource({request:fakeRequest(data),api});
+  assert.equal((await source.read()).data.pedidos.length,1200);
+});
 test('coletor mantém o prazo de rate limit e não envia erro duas vezes se o SC9 falhar', async () => {
   const sent = [];
   const send = async (u, o) => { sent.push(JSON.parse(o.body)); return { ok: true, json: async () => ({ ok: true }) }; };

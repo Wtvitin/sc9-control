@@ -49,7 +49,7 @@ async function recoverSession(page, state, recovery, now = Date.now()) {
   if (state !== 'session_expired' || now - recovery.lastAttempt < 600000) return false;
   const current = new URL(page.url());
   // Não interromper formulários de senha/MFA no provedor de identidade.
-  if (current.origin !== PORTAL || current.pathname === '/entrar') return false;
+  if (current.origin !== PORTAL) return false;
   recovery.lastAttempt = now;
   try { await page.goto(PORTAL + '/api/auth/login', { waitUntil: 'domcontentloaded', timeout: 20000 }); }
   catch { /* Retomar no próximo ciclo, sem encerrar por timeout. */ }

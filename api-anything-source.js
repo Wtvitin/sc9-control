@@ -24,7 +24,7 @@ async function createSource({ request, api }) {
     catch (e) { throw Error('API Anything não instalado. Execute configurar-coletor.ps1 com acesso ao npm.'); }
   }
   api.saveSite(api.parseSite(structuredClone(SPEC)));
-  let httpStatus;
+  let httpStatus, completeData;
   const authenticatedFetch = async (input, init = {}) => {
     if (String(input) !== URL_PAINEL || String(init.method || 'GET').toUpperCase() !== 'GET') throw Error('Operação fora do escopo do painel');
     if (init.signal?.aborted) throw init.signal.reason;
@@ -36,6 +36,9 @@ async function createSource({ request, api }) {
       if (httpStatus >= 300 && httpStatus < 400) return new Response('{"message":"Sessão expirada"}', { status: 401, headers: { 'content-type': 'application/json' } });
       const body = await response.body();
       if (body.length > 4 * 1024 * 1024) throw Error('Resposta do painel excede 4 MiB');
+      if (httpStatus >= 200 && httpStatus < 300) {
+        try { completeData = JSON.parse(body.toString('utf8')); } catch { completeData = undefined; }
+      }
       const headers = new Headers(response.headers());
       for (const name of ['content-length', 'content-encoding', 'set-cookie']) headers.delete(name);
       return new Response([204, 205, 304].includes(httpStatus) ? null : body, { status: httpStatus, headers });
@@ -44,11 +47,16 @@ async function createSource({ request, api }) {
   return {
     async read() {
       httpStatus = undefined;
-      const result = await api.call(SPEC.name, 'painel', {}, { callOnly: true, allowWrites: false, maxTier: 1, timeoutMs: 25000, fetchImpl: authenticatedFetch });
+      completeData = undefined;
+      const result = await api.call(SPEC.name, 'painel', {}, { callOnly: true, allowWrites: false, maxTier: 1, view: { maxChars: 200000 }, timeoutMs: 25000, fetchImpl: authenticatedFetch });
       if (httpStatus === 403) return { ok: false, class: 'access_denied' };
       if (result.ok) {
-        try { normalize(result.data); }
+        // O motor limita a projeção de saída. O SC9 precisa do JSON integral,
+        // conservado em memória pelo transporte após classificação bem-sucedida.
+        const data = completeData ?? (result.truncated || result.truncation ? undefined : result.data);
+        try { normalize(data); }
         catch { return { ok: false, class: 'invalid_payload' }; }
+        return { ok: true, class: 'ok', data, tier: result.tier };
       }
       return result;
     },
