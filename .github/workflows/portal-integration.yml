@@ -1,0 +1,33 @@
+name: Portal integration
+on:
+  push:
+    branches: [feat/portal-api-anything]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      SC9_HTTP_TESTS: '1'
+      SESSION_SECRET: ci-test-session-secret-not-a-production-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Install dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Test original engine and HTTP integration
+        run: npm test
+      - name: Package dependencies for offline Windows install
+        shell: pwsh
+        run: |
+          Compress-Archive -Path node_modules,package-lock.json -DestinationPath sc9-windows-dependencies.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sc9-windows-dependencies
+          path: sc9-windows-dependencies.zip
+          retention-days: 3
