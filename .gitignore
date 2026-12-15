@@ -1,3 +1,12 @@
 node_modules/
 data/
 .env
+
+node_modules/
+.portal-profile/
+.env
+.env.*
+!.env.example
+test-results/
+.collector-config.json
+.api-anything/
