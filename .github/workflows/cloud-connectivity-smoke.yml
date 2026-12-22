@@ -1,0 +1,37 @@
+name: Cloud connectivity smoke test
+on:
+  push:
+    branches: ['test/cloud-connectivity-20261222']
+    paths: ['.github/workflows/cloud-connectivity-smoke.yml']
+permissions: {}
+jobs:
+  connectivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check HTTPS access without authentication or response bodies
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, urllib.parse
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect)
+          tests = {
+              'Portal page': 'https://equipe.implacilosstem.com.br/estoque',
+              'Portal API': 'https://equipe.implacilosstem.com.br/api/estoque/painel',
+              'Microsoft identity': 'https://login.microsoftonline.com/',
+              'SC9 web service': 'https://sc9-control.onrender.com/',
+          }
+          for name, url in tests.items():
+              try:
+                  with opener.open(urllib.request.Request(url, headers={'User-Agent': 'SC9 connectivity test'}), timeout=20) as response:
+                      print(f'{name}: HTTP {response.status}')
+              except urllib.error.HTTPError as e:
+                  host = urllib.parse.urlsplit(e.headers.get('Location', '')).hostname
+                  print(f'{name}: HTTP {e.code}' + (f'; redirect host: {host}' if host else ''))
+                  e.close()
+              except Exception as e:
+                  print(f'{name}: connection failed ({type(e).__name__})')
+          PY
